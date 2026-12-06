@@ -180,7 +180,8 @@
       <div class="legend">
         <span><i style="background:#E30613"></i>Dynamischer Preis (Rp./kWh)</span>
         <span><i style="background:#1f6feb;height:10px"></i>Netzbezug (kWh)</span>
-        <span><i style="background:#b9770e;height:10px"></i>Kosten = Preis × Verbrauch</span>
+        <span><i style="background:#b9770e;height:10px"></i>Kosten dynamisch = Preis × Verbrauch</span>
+        <span><i style="background:#1a1a1a;width:8px;height:8px;border-radius:50%"></i>Kosten zum Fixpreis</span>
       </div>
       <div class="chart-wrap" id="pvkChart"></div>
       <div class="footnotes" id="pvkInfo"></div>
@@ -559,7 +560,7 @@ function renderPVK() {
       const c = cmp.get(r.t), kwh = c && c.kwh != null ? c.kwh : null;
       const price = c && c.dyn != null ? c.dyn * 100 : r.tot;
       return { label: `${pad(r.h)}:${pad(r.m)}–${hhmm(r.t + 900000)}`, tick: r.m === 0 && r.h % 3 === 0 ? `${pad(r.h)}:00` : null,
-        price, kwh, cost: kwh == null ? null : kwh * price, est: c && c.est };
+        price, kwh, cost: kwh == null ? null : kwh * price, fixCost: kwh == null || c.fix == null ? null : kwh * c.fix * 100, est: c && c.est };
     });
     costUnit = "Rp."; xLabel = "Intervall";
   } else {
@@ -568,7 +569,7 @@ function renderPVK() {
     const aggs = days.map(dayAgg).filter((a) => a && a.n > 0);
     const every = Math.max(1, Math.ceil(aggs.length / 14));
     items = aggs.map((a, i) => ({ label: `${wd(a.day)} ${fmtDay(a.day)}${a.complete ? "" : ` (${a.n}/${a.total})`}`, tick: i % every === 0 ? fmtDay(a.day).slice(0, 5) : null,
-      price: a.kwh ? a.dyn / a.kwh * 100 : null, kwh: a.kwh, cost: a.dyn, partial: !a.complete }));
+      price: a.kwh ? a.dyn / a.kwh * 100 : null, kwh: a.kwh, cost: a.dyn, fixCost: a.fix, partial: !a.complete }));
     costUnit = "CHF"; xLabel = "Tag";
   }
   if (!items.length) { host.innerHTML = `<div id="status" style="padding:50px 0">Keine Daten für diese Auswahl.</div>`; $("pvkInfo").textContent = ""; return; }
@@ -577,13 +578,13 @@ function renderPVK() {
   const panels = [
     { k: "price", title: "Preis Rp./kWh", color: "#E30613", type: "step", fmt: (v) => v.toFixed(2) },
     { k: "kwh", title: "Verbrauch kWh", color: "#1f6feb", type: "bar", fmt: (v) => v.toFixed(mode === "day" ? 3 : 2) },
-    { k: "cost", title: `Kosten ${costUnit}`, color: "#b9770e", type: "bar", fmt: (v) => v.toFixed(2) },
+    { k: "cost", title: `Kosten ${costUnit}`, color: "#b9770e", type: "bar", dot: "fixCost", fmt: (v) => v.toFixed(2) },
   ];
   const H = m.t + panels.length * PH + (panels.length - 1) * GAP + m.b;
   const n = items.length, bw = iw / n, X = (i) => m.l + i * bw;
   let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
   panels.forEach((p, pi) => {
-    const top = m.t + pi * (PH + GAP), vals = items.map((it) => it[p.k]).filter((v) => v != null);
+    const top = m.t + pi * (PH + GAP), vals = items.flatMap((it) => [it[p.k], p.dot ? it[p.dot] : null]).filter((v) => v != null);
     let lo = p.type === "bar" ? 0 : Math.min(...vals), hi = Math.max(...vals, p.type === "bar" ? 0 : -Infinity);
     if (!vals.length) { lo = 0; hi = 1; }
     const st = niceStep((hi - lo) || 1);
@@ -600,6 +601,10 @@ function renderPVK() {
         s += `<rect x="${(X(i) + gap / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(0.5, bw - gap).toFixed(1)}" height="${h.toFixed(1)}" rx="${bw > 10 ? 2 : 0}" fill="${p.color}" fill-opacity="${it.partial || it.est ? 0.4 : 0.85}"/>`;
       });
       s += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="#1a1a1a" stroke-opacity=".5"/>`;
+      if (p.dot) {
+        const r = Math.max(1.6, Math.min(4, bw * 0.3));
+        items.forEach((it, i) => { const v = it[p.dot]; if (!v) return; s += `<circle cx="${(X(i) + bw / 2).toFixed(1)}" cy="${Y(v).toFixed(1)}" r="${r.toFixed(1)}" fill="#1a1a1a" stroke="#fff" stroke-width="${r > 2.5 ? 1.5 : 0.8}"/>`; });
+      }
     } else {
       let d = "";
       items.forEach((it, i) => {
@@ -619,7 +624,7 @@ function renderPVK() {
     const r = svg.getBoundingClientRect(), cx = ev.touches ? ev.touches[0].clientX : ev.clientX;
     const vx = (cx - r.left) / r.width * W, i = Math.max(0, Math.min(n - 1, Math.floor((vx - m.l) / bw))), it = items[i];
     cur.setAttribute("x", X(i)); cur.style.display = "";
-    tip.innerHTML = `<b>${it.label}</b><br>Preis&nbsp;&nbsp;&nbsp;&nbsp;${it.price == null ? "–" : it.price.toFixed(2)} Rp./kWh<br>Verbrauch ${it.kwh == null ? "–" : panels[1].fmt(it.kwh)} kWh<br>Kosten&nbsp;&nbsp;&nbsp;${it.cost == null ? "–" : it.cost.toFixed(2)} ${costUnit}` + (it.est ? `<br><span style="color:#f5c26b">Zählerlücke, Bezug geschätzt</span>` : "");
+    tip.innerHTML = `<b>${it.label}</b><br>Preis&nbsp;&nbsp;&nbsp;&nbsp;${it.price == null ? "–" : it.price.toFixed(2)} Rp./kWh<br>Verbrauch ${it.kwh == null ? "–" : panels[1].fmt(it.kwh)} kWh<br>Kosten dyn ${it.cost == null ? "–" : it.cost.toFixed(2)} ${costUnit}<br>Kosten fix ${it.fixCost == null ? "–" : it.fixCost.toFixed(2)} ${costUnit}` + (it.cost != null && it.fixCost != null ? `<br>Differenz&nbsp;<span style="color:${it.cost <= it.fixCost ? "#5fd08f" : "#ff7b7b"}">${sgn(it.cost - it.fixCost)} ${costUnit}</span>` : "") + (it.est ? `<br><span style="color:#f5c26b">Zählerlücke, Bezug geschätzt</span>` : "");
     tip.style.display = "block";
     tip.style.left = Math.max(4, Math.min(cx - r.left + 14, r.width - tip.offsetWidth - 4)) + "px";
     tip.style.top = "10px";
@@ -631,8 +636,9 @@ function renderPVK() {
   const withK = items.filter((it) => it.kwh != null);
   const kwh = withK.reduce((a, it) => a + it.kwh, 0), cost = withK.reduce((a, it) => a + it.cost, 0);
   const costChf = mode === "day" ? cost / 100 : cost;
+  const fixOk = withK.every((it) => it.fixCost != null), fixSum = withK.reduce((a, it) => a + (it.fixCost || 0), 0), fixChf = mode === "day" ? fixSum / 100 : fixSum;
   $("pvkInfo").innerHTML = withK.length
-    ? `Summe: <b>${kwh.toFixed(2)} kWh</b> · Kosten <b>${costChf.toFixed(2)} CHF</b> · Ø Preis verbrauchsgewichtet <b>${kwh ? (costChf / kwh * 100).toFixed(2) : "–"} Rp./kWh</b> · ${withK.length} von ${n} ${xLabel === "Tag" ? "Tagen" : "Intervallen"} mit Zählerdaten. Blasse Balken = ${mode === "day" ? "Zählerlücke (Bezug geschätzt)" : "unvollständiger Tag"}.`
+    ? `Summe: <b>${kwh.toFixed(2)} kWh</b> · Kosten dynamisch <b>${costChf.toFixed(2)} CHF</b>${fixOk ? ` · fix <b>${fixChf.toFixed(2)} CHF</b> (<b style="color:${costChf <= fixChf ? "#1f9d55" : "#E30613"}">${sgn(costChf - fixChf)} CHF</b>)` : ""} · Ø Preis verbrauchsgewichtet <b>${kwh ? (costChf / kwh * 100).toFixed(2) : "–"} Rp./kWh</b> · ${withK.length} von ${n} ${xLabel === "Tag" ? "Tagen" : "Intervallen"} mit Zählerdaten. Blasse Balken = ${mode === "day" ? "Zählerlücke (Bezug geschätzt)" : "unvollständiger Tag"}.`
     : "Keine Zählerdaten (Netzbezug) für diese Auswahl – nur Preis verfügbar.";
 }
 
