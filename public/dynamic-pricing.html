@@ -155,20 +155,6 @@
       <div class="footnotes">Kosten dynamisch = Σ (Netzbezug im 15-Min-Intervall × dynamischer Total-Preis). Kosten fix = Σ (Netzbezug × aktueller EKZ-Fixpreis gemäss Tabelle <code>ekz_energy_prices</code>). Netzbezug aus dem Bezugszähler des Smart Meters (Zählerstand ca. alle 10 Min., an den Intervallgrenzen interpoliert). Nur Arbeitspreise pro kWh; monatliche Grundgebühren sind nicht enthalten. <span id="cmpEstNote"></span></div>
     </div>
 
-    <h2>Tagesverlauf <span class="hint">15-Minuten-Intervalle</span></h2>
-    <div class="card">
-      <div class="daynav">
-        <button class="btn" id="prev">&#8592;</button>
-        <input type="date" id="day" style="font-family:'IBM Plex Mono',monospace;font-size:13px;padding:6px 8px;border:1px solid var(--grey-300);border-radius:6px;">
-        <button class="btn" id="next">&#8594;</button>
-        <button class="btn" id="today">Heute</button>
-        <span class="day-title" id="dayTitle"></span>
-      </div>
-      <div class="legend" id="dayLegend"></div>
-      <div class="chart-wrap" id="dayChart"></div>
-      <div class="footnotes" id="dayInfo"></div>
-    </div>
-
     <h2>Preis · Verbrauch · Kosten <span class="hint" id="pvkHint"></span></h2>
     <div class="card">
       <div class="daynav">
@@ -185,6 +171,20 @@
       </div>
       <div class="chart-wrap" id="pvkChart"></div>
       <div class="footnotes" id="pvkInfo"></div>
+    </div>
+
+    <h2>Tagesverlauf <span class="hint">15-Minuten-Intervalle</span></h2>
+    <div class="card">
+      <div class="daynav">
+        <button class="btn" id="prev">&#8592;</button>
+        <input type="date" id="day" style="font-family:'IBM Plex Mono',monospace;font-size:13px;padding:6px 8px;border:1px solid var(--grey-300);border-radius:6px;">
+        <button class="btn" id="next">&#8594;</button>
+        <button class="btn" id="today">Heute</button>
+        <span class="day-title" id="dayTitle"></span>
+      </div>
+      <div class="legend" id="dayLegend"></div>
+      <div class="chart-wrap" id="dayChart"></div>
+      <div class="footnotes" id="dayInfo"></div>
     </div>
 
     <h2>Perioden-Profil <span class="hint" id="profHint"></span></h2>
