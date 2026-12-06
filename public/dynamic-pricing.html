@@ -169,6 +169,23 @@
       <div class="footnotes" id="dayInfo"></div>
     </div>
 
+    <h2>Preis · Verbrauch · Kosten <span class="hint" id="pvkHint"></span></h2>
+    <div class="card">
+      <div class="daynav">
+        <div class="btn-row" id="pvkMode">
+          <button class="btn on" data-mode="day">15 Min · gewählter Tag</button>
+          <button class="btn" data-mode="period">pro Tag · Periode</button>
+        </div>
+      </div>
+      <div class="legend">
+        <span><i style="background:#E30613"></i>Dynamischer Preis (Rp./kWh)</span>
+        <span><i style="background:#1f6feb;height:10px"></i>Netzbezug (kWh)</span>
+        <span><i style="background:#b9770e;height:10px"></i>Kosten = Preis × Verbrauch</span>
+      </div>
+      <div class="chart-wrap" id="pvkChart"></div>
+      <div class="footnotes" id="pvkInfo"></div>
+    </div>
+
     <h2>Perioden-Profil <span class="hint" id="profHint"></span></h2>
     <div class="card">
       <div class="legend">
@@ -530,8 +547,97 @@ function renderCmp() {
   $("cmpEstNote").textContent = (anyEst ? "* Zählerlücke > 30 Min.: Bezug gleichmässig auf die Intervalle verteilt (Tagessumme korrekt, Intervall-Zuordnung geschätzt). " : "") + "Grau = unvollständiger Tag (nicht im Total).";
 }
 
+// ---------- Preis · Verbrauch · Kosten (3 Panels, gemeinsame x-Achse) ----------
+function renderPVK() {
+  const host = $("pvkChart"), mode = state.pvk || "day";
+  $("pvkMode").querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.mode === mode));
+  let items = [], costUnit, xLabel;
+  if (mode === "day") {
+    $("pvkHint").textContent = `${wd(state.day)}, ${fmtDay(state.day)} · 15-Minuten-Intervalle`;
+    const rs = rows.filter((r) => r.day === state.day).sort((a, b) => a.t - b.t);
+    items = rs.map((r) => {
+      const c = cmp.get(r.t), kwh = c && c.kwh != null ? c.kwh : null;
+      const price = c && c.dyn != null ? c.dyn * 100 : r.tot;
+      return { label: `${pad(r.h)}:${pad(r.m)}–${hhmm(r.t + 900000)}`, tick: r.m === 0 && r.h % 3 === 0 ? `${pad(r.h)}:00` : null,
+        price, kwh, cost: kwh == null ? null : kwh * price, est: c && c.est };
+    });
+    costUnit = "Rp."; xLabel = "Intervall";
+  } else {
+    $("pvkHint").textContent = `${fmtDay(state.from)} – ${fmtDay(state.to)} · pro Tag, Preis verbrauchsgewichtet`;
+    const days = [...new Set([...cmp.values()].map((c) => c.day))].filter((d) => d >= state.from && d <= state.to).sort();
+    const aggs = days.map(dayAgg).filter((a) => a && a.n > 0);
+    const every = Math.max(1, Math.ceil(aggs.length / 14));
+    items = aggs.map((a, i) => ({ label: `${wd(a.day)} ${fmtDay(a.day)}${a.complete ? "" : ` (${a.n}/${a.total})`}`, tick: i % every === 0 ? fmtDay(a.day).slice(0, 5) : null,
+      price: a.kwh ? a.dyn / a.kwh * 100 : null, kwh: a.kwh, cost: a.dyn, partial: !a.complete }));
+    costUnit = "CHF"; xLabel = "Tag";
+  }
+  if (!items.length) { host.innerHTML = `<div id="status" style="padding:50px 0">Keine Daten für diese Auswahl.</div>`; $("pvkInfo").textContent = ""; return; }
+
+  const W = 1100, m = { l: 56, r: 16, t: 8, b: 26 }, PH = 130, GAP = 30, iw = W - m.l - m.r;
+  const panels = [
+    { k: "price", title: "Preis Rp./kWh", color: "#E30613", type: "step", fmt: (v) => v.toFixed(2) },
+    { k: "kwh", title: "Verbrauch kWh", color: "#1f6feb", type: "bar", fmt: (v) => v.toFixed(mode === "day" ? 3 : 2) },
+    { k: "cost", title: `Kosten ${costUnit}`, color: "#b9770e", type: "bar", fmt: (v) => v.toFixed(2) },
+  ];
+  const H = m.t + panels.length * PH + (panels.length - 1) * GAP + m.b;
+  const n = items.length, bw = iw / n, X = (i) => m.l + i * bw;
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+  panels.forEach((p, pi) => {
+    const top = m.t + pi * (PH + GAP), vals = items.map((it) => it[p.k]).filter((v) => v != null);
+    let lo = p.type === "bar" ? 0 : Math.min(...vals), hi = Math.max(...vals, p.type === "bar" ? 0 : -Infinity);
+    if (!vals.length) { lo = 0; hi = 1; }
+    const st = niceStep((hi - lo) || 1);
+    lo = Math.floor(lo / st) * st; hi = Math.ceil(hi / st) * st; if (hi === lo) hi = lo + st;
+    const Y = (v) => top + PH - (v - lo) / (hi - lo) * PH;
+    const dec = st < 0.01 ? 3 : st < 0.1 ? 2 : st < 1 ? 1 : 0;
+    for (let v = lo; v <= hi + 1e-9; v += st) s += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="#e8e8e8"/><text x="${m.l - 6}" y="${(Y(v) + 4).toFixed(1)}" text-anchor="end">${v.toFixed(dec)}</text>`;
+    s += `<text x="${m.l + 4}" y="${top + 11}" style="fill:#1a1a1a;font-weight:600">${p.title}</text>`;
+    if (p.type === "bar") {
+      const gap = bw > 6 ? 2 : bw > 3 ? 1 : 0;
+      items.forEach((it, i) => {
+        const v = it[p.k]; if (v == null) return;
+        const y = Y(Math.max(v, 0)), h = Math.max(0.5, Math.abs(Y(v) - Y(0)));
+        s += `<rect x="${(X(i) + gap / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(0.5, bw - gap).toFixed(1)}" height="${h.toFixed(1)}" rx="${bw > 10 ? 2 : 0}" fill="${p.color}" fill-opacity="${it.partial || it.est ? 0.4 : 0.85}"/>`;
+      });
+      s += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="#1a1a1a" stroke-opacity=".5"/>`;
+    } else {
+      let d = "";
+      items.forEach((it, i) => {
+        const v = it[p.k]; if (v == null) return;
+        d += `${d ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)}L${X(i + 1).toFixed(1)},${Y(v).toFixed(1)}`;
+      });
+      s += `<path d="${d}" fill="none" stroke="${p.color}" stroke-width="2" stroke-linejoin="round"/>`;
+    }
+  });
+  items.forEach((it, i) => { if (it.tick) s += `<line x1="${X(i).toFixed(1)}" x2="${X(i).toFixed(1)}" y1="${m.t}" y2="${H - m.b}" stroke="#f0f0f0"/><text x="${(mode === "day" ? X(i) : X(i) + bw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle">${it.tick}</text>`; });
+  s += `<rect class="cur" x="0" y="${m.t}" width="${bw.toFixed(1)}" height="${H - m.t - m.b}" fill="#1a1a1a" fill-opacity=".07" style="display:none"/>`;
+  s += `<rect class="hit" x="${m.l}" y="${m.t}" width="${iw}" height="${H - m.t - m.b}" fill="transparent"/></svg>`;
+  host.innerHTML = s + `<div class="tip"></div>`;
+
+  const svg = host.querySelector("svg"), tip = host.querySelector(".tip"), cur = host.querySelector(".cur"), hit = host.querySelector(".hit");
+  const move = (ev) => {
+    const r = svg.getBoundingClientRect(), cx = ev.touches ? ev.touches[0].clientX : ev.clientX;
+    const vx = (cx - r.left) / r.width * W, i = Math.max(0, Math.min(n - 1, Math.floor((vx - m.l) / bw))), it = items[i];
+    cur.setAttribute("x", X(i)); cur.style.display = "";
+    tip.innerHTML = `<b>${it.label}</b><br>Preis&nbsp;&nbsp;&nbsp;&nbsp;${it.price == null ? "–" : it.price.toFixed(2)} Rp./kWh<br>Verbrauch ${it.kwh == null ? "–" : panels[1].fmt(it.kwh)} kWh<br>Kosten&nbsp;&nbsp;&nbsp;${it.cost == null ? "–" : it.cost.toFixed(2)} ${costUnit}` + (it.est ? `<br><span style="color:#f5c26b">Zählerlücke, Bezug geschätzt</span>` : "");
+    tip.style.display = "block";
+    tip.style.left = Math.max(4, Math.min(cx - r.left + 14, r.width - tip.offsetWidth - 4)) + "px";
+    tip.style.top = "10px";
+  };
+  const hide = () => { tip.style.display = "none"; cur.style.display = "none"; };
+  hit.addEventListener("mousemove", move); hit.addEventListener("touchmove", move, { passive: true });
+  hit.addEventListener("mouseleave", hide); hit.addEventListener("touchend", hide);
+
+  const withK = items.filter((it) => it.kwh != null);
+  const kwh = withK.reduce((a, it) => a + it.kwh, 0), cost = withK.reduce((a, it) => a + it.cost, 0);
+  const costChf = mode === "day" ? cost / 100 : cost;
+  $("pvkInfo").innerHTML = withK.length
+    ? `Summe: <b>${kwh.toFixed(2)} kWh</b> · Kosten <b>${costChf.toFixed(2)} CHF</b> · Ø Preis verbrauchsgewichtet <b>${kwh ? (costChf / kwh * 100).toFixed(2) : "–"} Rp./kWh</b> · ${withK.length} von ${n} ${xLabel === "Tag" ? "Tagen" : "Intervallen"} mit Zählerdaten. Blasse Balken = ${mode === "day" ? "Zählerlücke (Bezug geschätzt)" : "unvollständiger Tag"}.`
+    : "Keine Zählerdaten (Netzbezug) für diese Auswahl – nur Preis verfügbar.";
+}
+
 function renderAll() {
-  renderKpis(); renderCmp(); renderDay(); renderProfile(); renderBlocks(); renderMatrix();
+  renderKpis(); renderCmp(); renderDay(); renderPVK(); renderProfile(); renderBlocks(); renderMatrix();
   $("quick").querySelectorAll("button").forEach((b) => b.classList.remove("on"));
 }
 
@@ -547,7 +653,7 @@ async function apply(fromTo) {
 async function setDay(d) {
   state.day = d;
   try { await ensureLoaded(d < loaded.from ? d : loaded.from, d > loaded.to ? d : loaded.to); } catch (e) {}
-  renderDay(); renderProfile();
+  renderDay(); renderPVK(); renderProfile();
 }
 function quick(days) {
   const last = meta.last || todayYmd(), first = meta.first || last;
@@ -576,6 +682,7 @@ async function init() {
   $("prev").onclick = () => setDay(addDays(state.day, -1));
   $("next").onclick = () => setDay(addDays(state.day, 1));
   $("today").onclick = () => setDay(today);
+  $("pvkMode").querySelectorAll("button").forEach((b) => b.onclick = () => { state.pvk = b.dataset.mode; renderPVK(); });
   $("metric").onchange = () => { state.metric = $("metric").value; renderAll(); };
   $("quick").querySelectorAll("button").forEach((b) => b.onclick = () => { quick(+b.dataset.days); });
   renderAll();
